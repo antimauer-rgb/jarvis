@@ -395,7 +395,7 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
     history.push(m);
   }
   if (!hasKey) {
-    addMsg("ai", "Cześć, jestem Jarvis. Żebym mógł myśleć, wejdź w Ustawienia (ikona po prawej na górze) i wklej klucz API Claude.");
+    addMsg("ai", "Cześć, jestem Jarvis. Żebym mógł myśleć, wejdź w Ustawienia (ikona suwaków na górze) i wklej klucz API Claude.");
   } else if (!past.length) {
     addMsg("ai", "Cześć, tu Jarvis. Napisz do mnie albo włącz mikrofon i po prostu mów.");
   }
