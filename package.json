@@ -11,8 +11,6 @@
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.0",
-    "@fontsource/space-mono": "^5.1.0",
-    "@fontsource/unifrakturcook": "^5.1.0",
     "@tauri-apps/api": "^2.0.0",
     "three": "^0.170.0"
   },

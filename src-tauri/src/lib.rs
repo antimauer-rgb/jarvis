@@ -1,5 +1,7 @@
+mod actions;
 mod claude;
 mod db;
+mod speech;
 
 use claude::{ChatMsg, Db};
 use std::sync::{Arc, Mutex};
@@ -22,7 +24,69 @@ async fn send_message(
     history: Vec<ChatMsg>,
     now: String,
 ) -> Result<String, String> {
-    claude::run_chat(app, state.db.clone(), history, now).await
+    let brain = {
+        let c = state.db.lock().unwrap();
+        db::get_setting(&c, "brain").unwrap_or_else(|| "auto".into())
+    };
+    let use_api = match brain.as_str() {
+        "api" => true,
+        "cli" => false,
+        _ => claude::load_key().is_some(),
+    };
+    if use_api {
+        match claude::run_chat(app.clone(), state.db.clone(), history.clone(), now.clone()).await {
+            Err(e) if brain == "auto" && e.contains("credit balance") && claude::find_cli().is_some() => {
+                claude::run_cli_chat(app, state.db.clone(), history, now).await
+            }
+            other => other,
+        }
+    } else {
+        claude::run_cli_chat(app, state.db.clone(), history, now).await
+    }
+}
+
+#[derive(serde::Serialize)]
+struct BrainStatus {
+    cli: Option<String>,
+    has_key: bool,
+    workspace: String,
+}
+
+#[tauri::command]
+fn brain_status() -> BrainStatus {
+    BrainStatus {
+        cli: claude::find_cli(),
+        has_key: claude::load_key().is_some(),
+        workspace: claude::workspace_dir().to_string_lossy().to_string(),
+    }
+}
+
+#[tauri::command]
+fn remember_cmd(state: State<'_, AppState>, kind: String, content: String) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::add_memory(&c, if kind.trim().is_empty() { "fakt" } else { kind.trim() }, content.trim()).map_err(err)
+}
+
+#[tauri::command]
+fn learn_cmd(state: State<'_, AppState>, topic: String, content: String) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::add_knowledge(&c, topic.trim(), content.trim()).map_err(err)
+}
+
+#[tauri::command]
+async fn stt_start(app: AppHandle, state: State<'_, Arc<speech::Stt>>) -> Result<(), String> {
+    let stt = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || speech::start(app, stt))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+async fn stt_stop(state: State<'_, Arc<speech::Stt>>) -> Result<(), String> {
+    let stt = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || speech::stop(&stt))
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -111,6 +175,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let conn = db::open(&dir.join("jarvis.db")).map_err(|e| e.to_string())?;
             app.manage(AppState { db: Arc::new(Mutex::new(conn)) });
+            app.manage(Arc::new(speech::Stt::default()));
 
             // tray
             let show = MenuItem::with_id(app, "show", "Pokaż Jarvisa", true, None::<&str>)?;
@@ -154,6 +219,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             send_message,
+            brain_status,
+            remember_cmd,
+            learn_cmd,
+            stt_start,
+            stt_stop,
+            actions::open_target,
             set_api_key,
             has_api_key,
             list_memories,

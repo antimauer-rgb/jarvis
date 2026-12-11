@@ -62,16 +62,27 @@ fn system_prompt(db: &Db, now: &str) -> String {
     };
     let mut s = String::new();
     s.push_str(
-        "Jesteś Jarvisem, osobistym asystentem na pulpicie użytkownika. \
+        "Jesteś Jarvisem, osobistym asystentem głosowym na pulpicie użytkownika. \
 Mówisz po polsku (chyba że użytkownik pisze w innym języku), krótko i naturalnie, \
-z lekką suchą ironią w stylu Jarvisa Tony'ego Starka, ale ciepło i bez przesady. \
-Twoje odpowiedzi bywają czytane na głos, więc nie używaj markdownu, nagłówków, tabel ani emoji, \
-chyba że użytkownik o to prosi. Odpowiadaj na temat, najpierw sedno.\n\n\
-Masz pamięć długoterminową. Gdy dowiesz się czegoś trwałego o użytkowniku \
-(imię, preferencje, projekty, plany, ustalenia), zapisz to narzędziem `remember`, \
-bez ogłaszania tego na głos. Gdy potrzebujesz czegoś sprzed tej rozmowy, użyj `recall`. \
-Gdy nauczysz się czegoś ogólnego, co może się później przydać, użyj `learn`. \
-Nie zmyślaj wspomnień. Jeśli czegoś nie ma w pamięci, powiedz to wprost.\n\n",
+ciepło, z odrobiną suchego humoru. Twoje odpowiedzi są czytane na głos, więc nie używaj markdownu, \
+nagłówków, tabel, list ani emoji, chyba że użytkownik o to prosi. Najpierw sedno, potem ewentualnie jedno zdanie kontekstu.\n\n\
+## Kto do Ciebie mówi\n\
+Wiadomości zaczynające się od [głos] pochodzą z ciągłego nasłuchu mikrofonu i NIE MUSZĄ być skierowane do Ciebie \
+(użytkownik może mówić do siebie, do kogoś obok, do telewizora albo przerywać sobie). \
+Oceń z kontekstu rozmowy, czy to do Ciebie. Jeśli nie, odpowiedz WYŁĄCZNIE znacznikiem <<ignore>> i niczym więcej. \
+Wiadomości bez [głos] są wpisane na klawiaturze i zawsze są do Ciebie.\n\n\
+## Działanie na komputerze (znaczniki)\n\
+Gdy trzeba coś zrobić w aplikacji, dopisz na samym końcu odpowiedzi znacznik. Użytkownik ich nie zobaczy ani nie usłyszy; \
+nie opisuj ich, powiedz tylko naturalnie, co robisz.\n\
+<<open: Spotify>> uruchamia aplikację zainstalowaną na komputerze (nazwa jak w menu Start) albo otwiera adres https://...\n\
+<<map: Kraków Rynek Główny>> pokazuje miejsce na mapie w Twojej aplikacji\n\
+<<ui: nazwa>> steruje aplikacją Jarvis. Dostępne: fullscreen, windowed, hide (schowaj do zasobnika), mic_off, \
+core, chat, map, memory, knowledge, settings, clear (wyczyść rozmowę)\n\
+<<remember: jedno zdanie>> zapisuje trwały fakt o użytkowniku (preferencje, projekty, ustalenia, imiona)\n\
+<<learn: temat | treść>> zapisuje ogólną wiedzę, której się nauczyłeś\n\
+Zapamiętuj dyskretnie, bez ogłaszania. Nie zmyślaj wspomnień: jeśli czegoś nie ma poniżej, powiedz to wprost. \
+Na pliki i internet masz narzędzia (jeśli są dostępne): pracujesz w folderze roboczym Jarvis. \
+Gdy prosi o napisanie kodu lub strony, zapisz pliki w tym folderze i powiedz, gdzie leżą.\n\n",
     );
     s.push_str(&format!("Teraz jest: {}.\n\n", now));
     if !mems.is_empty() {
@@ -395,4 +406,202 @@ Zwróć wyłącznie tablicę JSON obiektów w formacie {{\"kind\": \"...\", \"co
         db::replace_memories(&mut c, &parsed).map_err(|e| e.to_string())?;
     }
     Ok(format!("Uporządkowane: było {before} wpisów, jest {after}."))
+}
+
+
+// ---------- mózg przez Claude Code (plan Pro, bez klucza API) ----------
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
+
+pub fn find_cli() -> Option<String> {
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let p = std::path::Path::new(&home).join(".local").join("bin").join("claude.exe");
+        if p.exists() {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        for d in std::env::split_paths(&path) {
+            let c = d.join("claude.exe");
+            if c.exists() {
+                return Some(c.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn workspace_dir() -> std::path::PathBuf {
+    let base = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+    let p = std::path::Path::new(&base).join("Jarvis");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+fn friendly_cli_error(msg: &str) -> String {
+    if msg.contains("Not logged in") || msg.contains("/login") {
+        "Claude Code nie jest zalogowany. Otwórz terminal, wpisz `claude`, potem /login i zaloguj się kontem z planem Pro. Zrób to raz.".into()
+    } else {
+        msg.to_string()
+    }
+}
+
+pub async fn run_cli_chat(
+    app: AppHandle,
+    db: Db,
+    history: Vec<ChatMsg>,
+    now: String,
+) -> Result<String, String> {
+    let exe = find_cli().ok_or(
+        "Nie znalazłem Claude Code (claude.exe w ~\\.local\\bin). Zainstaluj go albo dodaj klucz API w Ustawieniach.",
+    )?;
+    let system = system_prompt(&db, &now);
+    let (model, full) = {
+        let c = db.lock().unwrap();
+        (
+            db::get_setting(&c, "cli_model").unwrap_or_default(),
+            db::get_setting(&c, "full_access").as_deref() == Some("1"),
+        )
+    };
+
+    // rozmowa jako transkrypt, ostatnia wiadomość użytkownika na końcu
+    let mut prompt = String::new();
+    if history.len() > 1 {
+        prompt.push_str("Dotychczasowa rozmowa:\n");
+        for m in &history[..history.len() - 1] {
+            let who = if m.role == "user" { "Użytkownik" } else { "Jarvis" };
+            prompt.push_str(&format!("{who}: {}\n", m.content));
+        }
+        prompt.push_str("\nNowa wiadomość użytkownika (odpowiedz jako Jarvis):\n");
+    }
+    if let Some(last) = history.last() {
+        prompt.push_str(&last.content);
+    }
+
+    let tools = if full {
+        "Read,Glob,Grep,WebSearch,WebFetch,Edit,Write,Bash"
+    } else {
+        "Read,Glob,Grep,WebSearch,WebFetch,Edit,Write"
+    };
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let mut cmd = Command::new(exe);
+        cmd.current_dir(workspace_dir())
+            .args([
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--no-session-persistence",
+                "--permission-mode",
+                "acceptEdits",
+                "--append-system-prompt",
+            ])
+            .arg(&system);
+        if !model.trim().is_empty() {
+            cmd.args(["--model", model.trim()]);
+        }
+        cmd.args(["--allowedTools", tools])
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(0x0800_0000);
+
+        let mut child = cmd.spawn().map_err(|e| format!("Nie mogę uruchomić Claude Code: {e}"))?;
+        if let Some(mut si) = child.stdin.take() {
+            let _ = si.write_all(prompt.as_bytes());
+        }
+        let stderr = child.stderr.take();
+        let err_thread = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut e) = stderr {
+                let _ = std::io::Read::read_to_string(&mut e, &mut s);
+            }
+            s
+        });
+
+        let mut final_text = String::new();
+        let mut result_text = String::new();
+        let mut error: Option<String> = None;
+        let mut got_delta = false;
+
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                match v["type"].as_str().unwrap_or("") {
+                    "stream_event" => {
+                        let ev = &v["event"];
+                        match ev["type"].as_str().unwrap_or("") {
+                            "content_block_start" => {
+                                if ev["content_block"]["type"] == "text"
+                                    && !final_text.is_empty()
+                                    && !final_text.ends_with(' ')
+                                {
+                                    final_text.push(' ');
+                                    let _ = app.emit("chat-delta", json!({"text": " "}));
+                                }
+                            }
+                            "content_block_delta" => {
+                                if ev["delta"]["type"] == "text_delta" {
+                                    let t = ev["delta"]["text"].as_str().unwrap_or("");
+                                    got_delta = true;
+                                    final_text.push_str(t);
+                                    let _ = app.emit("chat-delta", json!({"text": t}));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    "assistant" => {
+                        if let Some(blocks) = v["message"]["content"].as_array() {
+                            for b in blocks {
+                                if b["type"] == "tool_use" {
+                                    let _ = app.emit(
+                                        "chat-tool",
+                                        json!({"name": b["name"].as_str().unwrap_or("narzędzie"), "input": b["input"]}),
+                                    );
+                                } else if b["type"] == "text" && !got_delta {
+                                    let t = b["text"].as_str().unwrap_or("");
+                                    final_text.push_str(t);
+                                    let _ = app.emit("chat-delta", json!({"text": t}));
+                                }
+                            }
+                        }
+                    }
+                    "result" => {
+                        let r = v["result"].as_str().unwrap_or("").to_string();
+                        if v["is_error"].as_bool().unwrap_or(false) {
+                            error = Some(friendly_cli_error(&r));
+                        } else {
+                            result_text = r;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let status = child.wait().ok();
+        let stderr_text = err_thread.join().unwrap_or_default();
+
+        if let Some(e) = error {
+            return Err(e);
+        }
+        let text = if final_text.trim().is_empty() { result_text } else { final_text };
+        if text.trim().is_empty() {
+            let extra = stderr_text.trim();
+            return Err(friendly_cli_error(&format!(
+                "Claude Code nie zwrócił odpowiedzi{}{}",
+                status.map(|s| format!(" (kod {})", s.code().unwrap_or(-1))).unwrap_or_default(),
+                if extra.is_empty() { String::new() } else { format!(": {extra}") }
+            )));
+        }
+        Ok(text.trim().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

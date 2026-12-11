@@ -1,8 +1,7 @@
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
-import "@fontsource/space-mono/400.css";
-import "@fontsource/unifrakturcook/700.css";
+import "@fontsource/inter/700.css";
 import "./style.css";
 
 import { invoke } from "@tauri-apps/api/core";
@@ -13,15 +12,15 @@ import { Voice } from "./voice";
 
 type Msg = { role: "user" | "assistant"; content: string };
 type Item = { id: number; kind: string; content: string; created: number };
+type BrainStatus = { cli: string | null; has_key: boolean; workspace: string };
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const inTauri = "__TAURI_INTERNALS__" in window;
 
-// poza Tauri (np. podgląd w przeglądarce) wywołania backendu zwracają puste wartości
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!inTauri) {
-    if (cmd === "has_api_key") return false as T;
+    if (cmd === "brain_status") return { cli: null, has_key: false, workspace: "" } as T;
     if (cmd === "send_message") throw "Uruchom aplikację przez Tauri, żeby rozmawiać z Claude.";
     return ([] as unknown) as T;
   }
@@ -35,42 +34,132 @@ const input = $<HTMLInputElement>("#input");
 const form = $<HTMLFormElement>("#form");
 const statusEl = $<HTMLElement>("#status");
 const stateLabel = $<HTMLElement>("#state-label");
-const waveEl = $<HTMLElement>("#wave");
+const wakeEl = $<HTMLElement>("#wake");
+const capUser = $<HTMLElement>("#cap-user");
+const capAi = $<HTMLElement>("#cap-ai");
 
 let history: Msg[] = [];
 let busy = false;
-let hasKey = false;
+let ready = false; // jest jakiś działający mózg
 
-// ---------- model 3D ----------
+// ---------- pomocnicze ----------
+const DIRECTIVE = /<<\s*([a-z_]+)\s*(?::\s*([\s\S]*?))?\s*>>/gi;
+function clean(raw: string): string {
+  return raw
+    .replace(/<<[\s\S]*?>>/g, "")
+    .replace(/<<[\s\S]*$/, "")
+    .replace(/<$/, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}
+function tail(s: string, n: number) {
+  return s.length <= n ? s : "…" + s.slice(s.length - n).replace(/^\S*\s/, "");
+}
+
+let toastTimer = 0;
+function toast(text: string) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+function beep() {
+  try {
+    const ctx = new AudioContext();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+    o.connect(g).connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + 0.25);
+    setTimeout(() => ctx.close(), 400);
+  } catch {}
+}
+
+// ---------- model 3D + wizualizacje głosu ----------
 const orb = new Orb($("#orb"));
 
-const WAVE_BARS = 34;
-waveEl.innerHTML = "<i></i>".repeat(WAVE_BARS);
-const bars = Array.from(waveEl.children) as HTMLElement[];
-let waveLevel = 0;
+const uwave = $<HTMLElement>("#uwave");
+uwave.innerHTML = "<i></i>".repeat(9);
+const ubars = Array.from(uwave.children) as HTMLElement[];
+let userLevel = 0;
+let userShown = 0;
 setInterval(() => {
-  const t = Date.now() / 140;
-  bars.forEach((b, i) => {
-    const base = 4 + Math.abs(Math.sin(i * 0.55 + t)) * 6;
-    const h = base + waveLevel * (8 + Math.abs(Math.sin(i * 0.9 + t * 1.7)) * 22);
-    b.style.height = `${h}px`;
+  userShown += (userLevel - userShown) * 0.5;
+  userLevel *= 0.78;
+  const t = Date.now() / 120;
+  ubars.forEach((b, i) => {
+    const shape = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.9 + t));
+    b.style.height = `${5 + userShown * 26 * shape}px`;
   });
-}, 90);
+}, 60);
 
 type UiState = "idle" | "listening" | "thinking" | "speaking";
-let uiState: UiState = "idle";
-const LABELS: Record<UiState, string> = {
-  idle: "GOTOWY",
-  listening: "SŁUCHAM…",
-  thinking: "MYŚLĘ…",
-  speaking: "MÓWIĘ…",
-};
+const LABELS: Record<UiState, string> = { idle: "Gotowy", listening: "Słucham", thinking: "Myślę…", speaking: "Mówię" };
 function setUi(s: UiState) {
-  uiState = s;
   stateLabel.textContent = LABELS[s];
   orb.setState(s as OrbState);
-  waveLevel = s === "idle" ? 0 : s === "thinking" ? 0.3 : 0.5;
-  if (s === "idle") orb.setLevel(0);
+  if (s !== "speaking") orb.setLevel(0);
+}
+
+// ---------- wake word ----------
+const WAKE = /(?<![\p{L}])(jarvis|jarwis|dżarwis|czarwis|harvis|jarviś|jarwiś|jervis|dżerwis|jarwisie)\p{L}*/iu;
+const AWAKE_MS = 45_000;
+let awakeUntil = 0;
+const isAwake = () => Date.now() < awakeUntil;
+
+function updateWake() {
+  if (!voice.micOn) {
+    wakeEl.textContent = "Mikrofon wyłączony";
+    wakeEl.classList.remove("live");
+  } else if (isAwake()) {
+    wakeEl.textContent = "Rozmowa aktywna, mów swobodnie";
+    wakeEl.classList.add("live");
+  } else {
+    wakeEl.textContent = "Powiedz „Jarvis”, żeby zacząć";
+    wakeEl.classList.remove("live");
+  }
+}
+setInterval(updateWake, 500);
+
+let userCapTimer = 0;
+function showUserCaption(t: string, hold = 0) {
+  capUser.textContent = t;
+  clearTimeout(userCapTimer);
+  if (hold) userCapTimer = window.setTimeout(() => (capUser.textContent = ""), hold);
+}
+
+function onHeard(raw: string) {
+  const t = raw.trim();
+  if (!t) return;
+  const m = WAKE.exec(t);
+  if (m) {
+    awakeUntil = Date.now() + AWAKE_MS;
+    updateWake();
+    const rest = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length))
+      .replace(/^[\s,.:;!?-]+|[\s,.:;!?-]+$/g, "")
+      .trim();
+    if (rest.length < 2) {
+      beep();
+      showUserCaption("Słucham…", 1800);
+      return;
+    }
+    showUserCaption(rest, 2500);
+    void send(rest, { voice: true });
+    return;
+  }
+  if (isAwake()) {
+    showUserCaption(t, 2500);
+    void send(t, { voice: true });
+  } else {
+    showUserCaption("", 0); // nie do mnie: ignoruję
+  }
 }
 
 // ---------- głos ----------
@@ -79,24 +168,29 @@ const micBtn = $<HTMLButtonElement>("#btn-mic");
 
 voice.onMicChange = (on) => {
   micBtn.classList.toggle("off", !on);
-  micBtn.title = on ? "Mikrofon: włączony (kliknij, by wyciszyć)" : "Mikrofon: wyłączony";
+  micBtn.title = on ? "Mikrofon włączony (kliknij, by wyciszyć)" : "Mikrofon wyłączony";
+  void call("set_setting", { key: "mic", value: on ? "1" : "0" });
+  if (!on) awakeUntil = 0;
+  updateWake();
 };
 voice.onState = (s) => {
   if (busy && s !== "speaking") return;
   setUi(s);
 };
-voice.onLevel = (l) => {
-  orb.setLevel(l);
-  waveLevel = l;
+voice.onLevel = (l) => orb.setLevel(l);
+voice.onUserLevel = (l) => {
+  userLevel = Math.max(userLevel, l);
 };
-voice.onError = (m) => addMsg("sys err", m);
-voice.onFinal = (t) => {
-  // mówisz do Jarvisa: przerwij mu mówienie i wyślij
-  voice.cancelSpeech();
-  void send(t);
+voice.onError = (m) => {
+  addMsg("sys err", m);
+  toast(m);
 };
-micBtn.addEventListener("click", () => voice.setMic(!voice.micOn));
-listen("toggle-mic", () => voice.setMic(!voice.micOn));
+voice.onInterim = (t) => {
+  if (isAwake() || WAKE.test(t)) showUserCaption(t);
+};
+voice.onFinal = (t) => onHeard(t);
+micBtn.addEventListener("click", () => void voice.setMic(!voice.micOn));
+listen("toggle-mic", () => void voice.setMic(!voice.micOn));
 
 // ---------- czat ----------
 function addMsg(cls: string, text: string): HTMLDivElement {
@@ -108,60 +202,187 @@ function addMsg(cls: string, text: string): HTMLDivElement {
   return d;
 }
 
+let rawReply = "";
 let streamEl: HTMLDivElement | null = null;
+let pendingUser: string | null = null;
 const cur = (): HTMLDivElement | null => streamEl;
+let capFadeTimer = 0;
+
+function showAiCaption(text: string) {
+  clearTimeout(capFadeTimer);
+  capAi.classList.remove("fade");
+  capAi.textContent = tail(text, 160);
+}
+function fadeAiCaption(afterMs: number) {
+  clearTimeout(capFadeTimer);
+  capFadeTimer = window.setTimeout(() => capAi.classList.add("fade"), afterMs);
+}
+
 listen<{ text: string }>("chat-delta", (e) => {
+  rawReply += e.payload.text;
+  const c = clean(rawReply);
+  if (!c) return; // np. samo <<ignore>>
   if (!streamEl) {
+    if (pendingUser !== null) {
+      addMsg("me", pendingUser);
+      pendingUser = null;
+    }
     streamEl = addMsg("ai typing", "");
   }
-  streamEl.textContent += e.payload.text;
+  streamEl.textContent = c;
   log.scrollTop = log.scrollHeight;
+  showAiCaption(c);
 });
 const TOOL_LABEL: Record<string, string> = {
   remember: "zapisuję w pamięci",
   recall: "przeszukuję pamięć",
   learn: "uczę się",
+  Read: "czytam plik",
+  Write: "zapisuję plik",
+  Edit: "edytuję plik",
+  Glob: "szukam plików",
+  Grep: "szukam w plikach",
+  WebSearch: "szukam w sieci",
+  WebFetch: "czytam stronę",
+  Bash: "wykonuję polecenie",
 };
 listen<{ name: string }>("chat-tool", (e) => {
+  if (pendingUser !== null) {
+    addMsg("me", pendingUser);
+    pendingUser = null;
+  }
   addMsg("sys", `· ${TOOL_LABEL[e.payload.name] ?? e.payload.name} ·`);
 });
 
-async function send(text: string) {
+async function runDirectives(raw: string) {
+  const re = new RegExp(DIRECTIVE.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw))) {
+    const name = m[1].toLowerCase();
+    const arg = (m[2] ?? "").trim();
+    try {
+      switch (name) {
+        case "open":
+          if (arg) toast(await call<string>("open_target", { target: arg }));
+          break;
+        case "map":
+          if (arg) await showMap(arg);
+          break;
+        case "ui":
+          await uiCommand(arg.toLowerCase());
+          break;
+        case "remember":
+          if (arg) await call("remember_cmd", { kind: "fakt", content: arg });
+          break;
+        case "learn": {
+          const [topic, ...rest] = arg.split("|");
+          if (topic && rest.length) await call("learn_cmd", { topic: topic.trim(), content: rest.join("|").trim() });
+          break;
+        }
+      }
+    } catch (e) {
+      toast(String(e));
+    }
+  }
+}
+
+async function uiCommand(cmd: string) {
+  switch (cmd) {
+    case "fullscreen":
+      await setFullscreen(true);
+      break;
+    case "windowed":
+      await setFullscreen(false);
+      break;
+    case "hide":
+      await sleep(1200);
+      await hideToTray();
+      break;
+    case "mic_off":
+      await voice.setMic(false);
+      break;
+    case "clear":
+      await clearChat();
+      break;
+    case "chat":
+    case "core":
+      showView("core");
+      break;
+    case "map":
+    case "memory":
+    case "knowledge":
+    case "settings":
+      showView(cmd);
+      break;
+  }
+}
+
+async function send(text: string, opts: { voice?: boolean } = {}) {
   text = text.trim();
   if (!text || busy) return;
-  if (!hasKey) {
-    addMsg("sys err", "Najpierw dodaj klucz API w Ustawieniach.");
+  if (!ready) {
+    addMsg("sys err", "Jarvis nie ma jeszcze mózgu. Otwórz Ustawienia i sprawdź sekcję „Mózg”.");
     return;
   }
   busy = true;
   voice.cancelSpeech();
-  addMsg("me", text);
-  history.push({ role: "user", content: text });
-  void call("save_message", { role: "user", content: text });
+  const isVoice = !!opts.voice;
+  history.push({ role: "user", content: isVoice ? `[głos] ${text}` : text });
+  if (isVoice) pendingUser = text;
+  else addMsg("me", text);
   setUi("thinking");
+  rawReply = "";
   streamEl = null;
+  let reply = "";
   try {
-    const reply = await call<string>("send_message", {
+    reply = await call<string>("send_message", {
       history: history.slice(-24),
       now: new Date().toLocaleString("pl-PL", { dateStyle: "full", timeStyle: "short" }),
     });
-    cur()?.classList.remove("typing");
-    if (!cur() && reply) addMsg("ai", reply);
-    if (reply) {
-      history.push({ role: "assistant", content: reply });
-      void call("save_message", { role: "assistant", content: reply });
-    }
-    busy = false;
-    setUi(voice.micOn ? "listening" : "idle");
-    if (reply) voice.speak(reply);
   } catch (e) {
     cur()?.classList.remove("typing");
+    history.pop();
     busy = false;
+    pendingUser = null;
     setUi(voice.micOn ? "listening" : "idle");
     addMsg("sys err", String(e));
-  } finally {
-    streamEl = null;
+    return;
   }
+
+  cur()?.classList.remove("typing");
+  const spoken = clean(reply);
+  const ignored = /<<\s*ignore\s*>>/i.test(reply) && !spoken;
+
+  if (ignored) {
+    // to nie było do Jarvisa: wycofaj wiadomość i nic nie mów
+    history.pop();
+    pendingUser = null;
+    busy = false;
+    capAi.textContent = "";
+    setUi(voice.micOn ? "listening" : "idle");
+    return;
+  }
+
+  if (pendingUser !== null) {
+    addMsg("me", pendingUser);
+    pendingUser = null;
+  }
+  if (!streamEl && spoken) addMsg("ai", spoken);
+  void call("save_message", { role: "user", content: text });
+  if (spoken) {
+    history.push({ role: "assistant", content: spoken });
+    void call("save_message", { role: "assistant", content: spoken });
+    showAiCaption(spoken);
+  }
+  if (isVoice) awakeUntil = Date.now() + AWAKE_MS;
+  busy = false;
+  setUi(voice.micOn ? "listening" : "idle");
+  if (spoken) {
+    voice.speak(spoken);
+    fadeAiCaption(Math.max(6000, spoken.length * 90));
+  }
+  void runDirectives(reply);
+  streamEl = null;
 }
 
 form.addEventListener("submit", (e) => {
@@ -178,12 +399,14 @@ $("#chip-course").addEventListener("click", () =>
       "Daj kilka najważniejszych wzorców z przykładami przed i po, po jednym na wiadomość, i pytaj, czy iść dalej."
   )
 );
-$("#chip-clear").addEventListener("click", async () => {
+async function clearChat() {
   history = [];
   log.innerHTML = "";
+  capAi.textContent = "";
   await call("clear_history");
   addMsg("sys", "Rozmowa wyczyszczona. Pamięć długoterminowa zostaje.");
-});
+}
+$("#chip-clear").addEventListener("click", () => void clearChat());
 
 // ---------- widoki ----------
 const icons = document.querySelectorAll<HTMLButtonElement>(".ico");
@@ -191,11 +414,8 @@ function showView(name: string) {
   icons.forEach((b) => b.classList.toggle("on", b.dataset.view === name));
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => {
     const on = v.id === `view-${name}`;
-    if (on && !v.classList.contains("active")) {
-      v.classList.add("active"); // animacja startuje od nowa przy display:flex
-    } else if (!on) {
-      v.classList.remove("active");
-    }
+    if (on && !v.classList.contains("active")) v.classList.add("active");
+    else if (!on) v.classList.remove("active");
   });
   if (name === "memory") void loadMemory();
   if (name === "knowledge") void loadKnowledge();
@@ -245,8 +465,8 @@ async function loadKnowledge() {
 $("#btn-reflect").addEventListener("click", async () => {
   const btn = $<HTMLButtonElement>("#btn-reflect");
   const out = $("#reflect-out");
-  if (!hasKey) {
-    out.textContent = "Najpierw dodaj klucz API.";
+  if (!ready) {
+    out.textContent = "Najpierw skonfiguruj mózg w Ustawieniach.";
     return;
   }
   btn.disabled = true;
@@ -261,6 +481,32 @@ $("#btn-reflect").addEventListener("click", async () => {
   }
 });
 
+// ---------- mapa (OpenStreetMap, bez klucza) ----------
+const mapFrame = $<HTMLIFrameElement>("#map-frame");
+async function showMap(query: string) {
+  showView("map");
+  ($("#map-q") as HTMLInputElement).value = query;
+  $("#map-note").textContent = "Szukam…";
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+    const j = (await r.json()) as { lat: string; lon: string; display_name: string; boundingbox: string[] }[];
+    if (!j.length) {
+      $("#map-note").textContent = `Nie znalazłem: ${query}`;
+      return;
+    }
+    const [s, n, w, e] = j[0].boundingbox;
+    mapFrame.src = `https://www.openstreetmap.org/export/embed.html?bbox=${w},${s},${e},${n}&layer=mapnik&marker=${j[0].lat},${j[0].lon}`;
+    $("#map-note").textContent = j[0].display_name;
+  } catch {
+    $("#map-note").textContent = "Mapa wymaga internetu.";
+  }
+}
+$("#map-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = ($("#map-q") as HTMLInputElement).value.trim();
+  if (q) void showMap(q);
+});
+
 // ---------- ustawienia ----------
 const setTts = $<HTMLInputElement>("#set-tts");
 const setVoice = $<HTMLSelectElement>("#set-voice");
@@ -268,31 +514,56 @@ const setRate = $<HTMLInputElement>("#set-rate");
 
 function fillVoices() {
   const vs = voice.voices();
-  const cur = voice.voiceName;
+  const current = voice.voiceName;
   setVoice.innerHTML = '<option value="">Automatycznie (polski)</option>';
   for (const v of vs) {
     const o = document.createElement("option");
     o.value = v.name;
     o.textContent = `${v.name} (${v.lang})`;
-    if (v.name === cur) o.selected = true;
+    if (v.name === current) o.selected = true;
     setVoice.appendChild(o);
   }
   const hasPl = vs.some((v) => v.lang?.toLowerCase().startsWith("pl"));
   $("#set-note").textContent =
-    (hasPl ? "" : "Nie widzę polskiego głosu Windows. Doinstaluj go w Ustawienia > Czas i język > Mowa. ") +
-    (voice.sttSupported ? "" : "Rozpoznawanie mowy niedostępne w tym środowisku, czat tekstowy działa.");
+    (hasPl ? "" : "Nie widzę polskiego głosu Windows. Doinstaluj go: Ustawienia > Czas i język > Mowa. ") +
+    "Rozpoznawanie mowy używa Windows: włącz „Rozpoznawanie mowy online” (Prywatność > Mowa) i dostęp aplikacji klasycznych do mikrofonu.";
 }
 if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = fillVoices;
 
-async function loadSettings() {
-  fillVoices();
-  const model = await call<string | null>("get_setting", { key: "model" });
-  ($("#set-model") as HTMLInputElement).value = model ?? "";
-  $("#key-note").textContent = hasKey
-    ? "Klucz zapisany. Wklej nowy, żeby go zmienić."
-    : "Klucz trafia do Menedżera poświadczeń Windows, nie do plików aplikacji.";
+async function refreshBrain() {
+  const b = await call<BrainStatus>("brain_status");
+  const brain = (await call<string | null>("get_setting", { key: "brain" })) ?? "auto";
+  ready = brain === "api" ? b.has_key : brain === "cli" ? !!b.cli : b.has_key || !!b.cli;
+  statusEl.textContent = ready ? (b.has_key && brain !== "cli" ? "Claude · API" : "Claude Code") : "Brak mózgu";
+  statusEl.className = "status " + (ready ? "ok" : "bad");
+  return b;
 }
 
+async function loadSettings() {
+  fillVoices();
+  const b = await refreshBrain();
+  $("#brain-status").textContent =
+    `Claude Code: ${b.cli ? "znaleziony" : "nie znaleziony"} · klucz API: ${b.has_key ? "jest" : "brak"} · folder roboczy Jarvisa: ${b.workspace}`;
+  ($("#set-brain") as HTMLSelectElement).value = (await call<string | null>("get_setting", { key: "brain" })) ?? "auto";
+  ($("#set-climodel") as HTMLInputElement).value = (await call<string | null>("get_setting", { key: "cli_model" })) ?? "";
+  ($("#set-model") as HTMLInputElement).value = (await call<string | null>("get_setting", { key: "model" })) ?? "";
+  ($("#set-full") as HTMLInputElement).checked = (await call<string | null>("get_setting", { key: "full_access" })) === "1";
+  $("#key-note").textContent = b.has_key
+    ? "Klucz zapisany. Wklej nowy, żeby go zmienić."
+    : "Klucz trafia do Menedżera poświadczeń Windows i zostaje po aktualizacjach.";
+}
+
+$("#set-brain").addEventListener("change", async (e) => {
+  await call("set_setting", { key: "brain", value: (e.target as HTMLSelectElement).value });
+  await refreshBrain();
+});
+$("#btn-savecli").addEventListener("click", async () => {
+  await call("set_setting", { key: "cli_model", value: ($("#set-climodel") as HTMLInputElement).value.trim() });
+  toast("Zapisano");
+});
+$("#set-full").addEventListener("change", async (e) => {
+  await call("set_setting", { key: "full_access", value: (e.target as HTMLInputElement).checked ? "1" : "0" });
+});
 $("#btn-savekey").addEventListener("click", async () => {
   const el = $<HTMLInputElement>("#set-key");
   const v = el.value.trim();
@@ -300,15 +571,19 @@ $("#btn-savekey").addEventListener("click", async () => {
   try {
     await call("set_api_key", { key: v });
     el.value = "";
-    await refreshKey();
+    await loadSettings();
     $("#key-note").textContent = "Zapisane.";
   } catch (e) {
     $("#key-note").textContent = String(e);
   }
 });
 $("#btn-savemodel").addEventListener("click", async () => {
-  const v = ($("#set-model") as HTMLInputElement).value.trim();
-  await call("set_setting", { key: "model", value: v });
+  await call("set_setting", { key: "model", value: ($("#set-model") as HTMLInputElement).value.trim() });
+  toast("Zapisano");
+});
+$("#btn-test").addEventListener("click", () => {
+  showView("core");
+  void send("Sprawdzam, czy działasz. Odpowiedz jednym krótkim zdaniem.");
 });
 setTts.addEventListener("change", () => {
   voice.ttsOn = setTts.checked;
@@ -324,12 +599,6 @@ setRate.addEventListener("change", () => {
   void call("set_setting", { key: "rate", value: setRate.value });
 });
 
-async function refreshKey() {
-  hasKey = await call<boolean>("has_api_key");
-  statusEl.textContent = hasKey ? "● ONLINE · CLAUDE" : "● BRAK KLUCZA API";
-  statusEl.className = "status " + (hasKey ? "ok" : "bad");
-}
-
 // ---------- okno ----------
 let closing = false;
 async function hideToTray() {
@@ -342,13 +611,16 @@ async function hideToTray() {
   app.classList.remove("out");
   closing = false;
 }
+async function setFullscreen(on: boolean) {
+  if (!win) return;
+  await win.setFullscreen(on); // pełny ekran przykrywa też pasek zadań
+  document.documentElement.classList.toggle("fs", on);
+}
 $("#btn-close").addEventListener("click", hideToTray);
 $("#btn-min").addEventListener("click", () => win?.minimize());
 $("#btn-max").addEventListener("click", async () => {
   if (!win) return;
-  const fs = await win.isFullscreen();
-  await win.setFullscreen(!fs); // pełny ekran przykrywa też pasek zadań
-  document.documentElement.classList.toggle("fs", !fs);
+  await setFullscreen(!(await win.isFullscreen()));
 });
 win?.onFocusChanged(({ payload }) => {
   if (payload && !app.classList.contains("out")) {
@@ -362,10 +634,8 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     $("#btn-max").click();
   }
-  if (e.key === "Escape" && document.documentElement.classList.contains("fs")) $("#btn-max").click();
+  if (e.key === "Escape" && document.documentElement.classList.contains("fs")) void setFullscreen(false);
 });
-
-// brak menu kontekstowego i przeciągania poza czatem
 window.addEventListener("contextmenu", (e) => {
   if (!(e.target as HTMLElement).closest(".selectable, input, textarea")) e.preventDefault();
 });
@@ -373,12 +643,13 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
 
 // ---------- start ----------
 (async function init() {
-  await refreshKey();
+  await refreshBrain();
 
-  const [tts, vname, rate] = await Promise.all([
+  const [tts, vname, rate, mic] = await Promise.all([
     call<string | null>("get_setting", { key: "tts" }),
     call<string | null>("get_setting", { key: "voice" }),
     call<string | null>("get_setting", { key: "rate" }),
+    call<string | null>("get_setting", { key: "mic" }),
   ]);
   voice.ttsOn = tts !== "0";
   setTts.checked = voice.ttsOn;
@@ -394,10 +665,15 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
     addMsg(m.role === "user" ? "me" : "ai", m.content);
     history.push(m);
   }
-  if (!hasKey) {
-    addMsg("ai", "Cześć, jestem Jarvis. Żebym mógł myśleć, wejdź w Ustawienia (ikona suwaków na górze) i wklej klucz API Claude.");
+  if (!ready) {
+    addMsg(
+      "ai",
+      "Cześć, jestem Jarvis. Nie mam jeszcze mózgu: zaloguj Claude Code (w terminalu: claude, potem /login) albo wklej klucz API w Ustawieniach."
+    );
   } else if (!past.length) {
-    addMsg("ai", "Cześć, tu Jarvis. Napisz do mnie albo włącz mikrofon i po prostu mów.");
+    addMsg("ai", "Cześć, tu Jarvis. Napisz do mnie albo włącz mikrofon i powiedz „Jarvis”.");
   }
   setUi("idle");
+  updateWake();
+  if (mic === "1") void voice.setMic(true);
 })();

@@ -6,13 +6,16 @@
   <title>Jarvis</title>
 </head>
 <body>
-  <div id="bg"></div>
   <div id="app" class="app pop">
     <header class="top" data-tauri-drag-region>
-      <span class="logo" data-tauri-drag-region>Jarvis</span>
-      <nav class="icons">
+      <div class="brand" data-tauri-drag-region><span class="brand-dot"></span>Jarvis</div>
+
+      <nav class="seg" aria-label="Widoki">
         <button class="ico on" data-view="core" title="Rdzeń">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/></svg>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8.6"/></svg>
+        </button>
+        <button class="ico" data-view="map" title="Mapa">
+          <svg viewBox="0 0 24 24"><path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
         </button>
         <button class="ico" data-view="memory" title="Pamięć">
           <svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
@@ -21,15 +24,17 @@
           <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/></svg>
         </button>
         <button class="ico" data-view="settings" title="Ustawienia">
-          <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
         </button>
       </nav>
-      <span class="spacer" data-tauri-drag-region></span>
-      <span id="status" class="status" data-tauri-drag-region>● START</span>
-      <div class="wc">
-        <button id="btn-min" class="dot" title="Minimalizuj"></button>
-        <button id="btn-max" class="dot" title="Pełny ekran (nad paskiem zadań)"></button>
-        <button id="btn-close" class="dot x" title="Schowaj do zasobnika"></button>
+
+      <div class="right" data-tauri-drag-region>
+        <span id="status" class="status" data-tauri-drag-region>Start</span>
+        <div class="wc">
+          <button id="btn-min" class="dot" title="Minimalizuj"></button>
+          <button id="btn-max" class="dot" title="Pełny ekran (nad paskiem zadań)"></button>
+          <button id="btn-close" class="dot x" title="Schowaj do zasobnika"></button>
+        </div>
       </div>
     </header>
 
@@ -38,36 +43,58 @@
       <section id="view-core" class="view active">
         <div class="stage">
           <div id="orb"></div>
-          <div class="state">
-            <div id="wave" class="wave"></div>
-            <div id="state-label" class="state-label">GOTOWY</div>
+          <div class="captions">
+            <div id="cap-user" class="cap-user"></div>
+            <div id="cap-ai" class="cap-ai"></div>
           </div>
-        </div>
-        <aside class="chat glass">
-          <div class="lbl">Rozmowa</div>
-          <div id="log" class="log selectable"></div>
-          <div class="chips">
-            <button class="chip" id="chip-course">Kurs: naturalne pisanie</button>
-            <button class="chip" id="chip-clear">Wyczyść rozmowę</button>
-          </div>
-          <form id="form" class="composer">
-            <input id="input" class="input selectable" type="text" placeholder="Napisz wiadomość…" autocomplete="off" />
+          <div class="dock glass">
+            <div id="uwave" class="uwave"></div>
+            <div class="dock-text">
+              <div id="state-label" class="state-label">Gotowy</div>
+              <div id="wake" class="wake">Mikrofon wyłączony</div>
+            </div>
             <button type="button" id="btn-mic" class="mic off" title="Mikrofon: wyłączony">
               <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
             </button>
-            <button type="submit" id="btn-send" class="mic send" title="Wyślij">
-              <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z"/></svg>
+          </div>
+        </div>
+
+        <aside class="chat glass">
+          <div class="chat-head">
+            <div class="title">Czat</div>
+            <div class="chips">
+              <button class="chip" id="chip-course">Kurs: naturalne pisanie</button>
+              <button class="chip" id="chip-clear">Wyczyść</button>
+            </div>
+          </div>
+          <div id="log" class="log selectable"></div>
+          <form id="form" class="composer">
+            <input id="input" class="input selectable" type="text" placeholder="Napisz do Jarvisa…" autocomplete="off" />
+            <button type="submit" id="btn-send" class="send" title="Wyślij">
+              <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
             </button>
           </form>
         </aside>
       </section>
 
+      <!-- MAPA -->
+      <section id="view-map" class="view">
+        <div class="panel glass mapwrap">
+          <form id="map-form" class="map-search">
+            <input id="map-q" class="input selectable" type="text" placeholder="Szukaj miejsca lub adresu…" autocomplete="off" />
+            <button class="btn" type="submit">Pokaż</button>
+          </form>
+          <div id="map-note" class="muted"></div>
+          <iframe id="map-frame" title="Mapa" referrerpolicy="no-referrer"></iframe>
+        </div>
+      </section>
+
       <!-- PAMIĘĆ -->
       <section id="view-memory" class="view">
         <div class="panel glass">
-          <div class="panel-head"><div class="lbl">Pamięć Jarvisa</div><div id="mem-count" class="muted"></div></div>
+          <div class="panel-head"><div class="title">Pamięć</div><div id="mem-count" class="muted"></div></div>
           <div class="panel-actions">
-            <button class="btn" id="btn-reflect">Uporządkuj pamięć (samorozwój)</button>
+            <button class="btn" id="btn-reflect">Uporządkuj pamięć</button>
             <span id="reflect-out" class="muted"></span>
           </div>
           <div id="mem-list" class="list selectable"></div>
@@ -77,7 +104,7 @@
       <!-- WIEDZA -->
       <section id="view-knowledge" class="view">
         <div class="panel glass">
-          <div class="panel-head"><div class="lbl">Czego się nauczył</div><div id="kn-count" class="muted"></div></div>
+          <div class="panel-head"><div class="title">Czego się nauczył</div><div id="kn-count" class="muted"></div></div>
           <div id="kn-list" class="list selectable"></div>
         </div>
       </section>
@@ -85,35 +112,62 @@
       <!-- USTAWIENIA -->
       <section id="view-settings" class="view">
         <div class="panel glass settings">
-          <div class="lbl">Ustawienia</div>
-          <label class="field">
-            <span>Klucz API Claude</span>
-            <div class="row">
-              <input id="set-key" class="input selectable" type="password" placeholder="sk-ant-…" autocomplete="off" />
-              <button class="btn" id="btn-savekey">Zapisz</button>
-            </div>
-            <small id="key-note" class="muted">Klucz trafia do Menedżera poświadczeń Windows, nie do plików aplikacji.</small>
-          </label>
-          <label class="field">
-            <span>Model</span>
-            <div class="row">
-              <input id="set-model" class="input selectable" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" />
-              <button class="btn" id="btn-savemodel">Zapisz</button>
-            </div>
-          </label>
-          <label class="field check"><input id="set-tts" type="checkbox" checked /><span>Jarvis mówi na głos</span></label>
-          <label class="field">
-            <span>Głos</span>
-            <select id="set-voice" class="input"></select>
-          </label>
-          <label class="field">
-            <span>Tempo mowy</span>
-            <input id="set-rate" type="range" min="0.7" max="1.5" step="0.05" value="1" />
-          </label>
-          <div class="muted" id="set-note"></div>
+          <div class="title">Ustawienia</div>
+
+          <div class="group">
+            <div class="group-title">Mózg</div>
+            <div id="brain-status" class="muted"></div>
+            <label class="field">
+              <span>Źródło</span>
+              <select id="set-brain" class="input">
+                <option value="auto">Automatycznie (klucz API, a bez niego Claude Code)</option>
+                <option value="cli">Claude Code z planem Pro (bez klucza API)</option>
+                <option value="api">Klucz API</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Model dla Claude Code</span>
+              <div class="row">
+                <input id="set-climodel" class="input selectable" type="text" placeholder="puste = domyślny (np. sonnet, haiku)" autocomplete="off" />
+                <button class="btn" id="btn-savecli">Zapisz</button>
+              </div>
+            </label>
+            <label class="field check"><input id="set-full" type="checkbox" /><span>Pełny dostęp (Jarvis może wykonywać polecenia w powłoce)</span></label>
+            <label class="field">
+              <span>Klucz API Claude (opcjonalnie)</span>
+              <div class="row">
+                <input id="set-key" class="input selectable" type="password" placeholder="sk-ant-…" autocomplete="off" />
+                <button class="btn" id="btn-savekey">Zapisz</button>
+              </div>
+              <small id="key-note" class="muted">Klucz trafia do Menedżera poświadczeń Windows i zostaje po aktualizacjach.</small>
+            </label>
+            <label class="field">
+              <span>Model dla klucza API</span>
+              <div class="row">
+                <input id="set-model" class="input selectable" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" />
+                <button class="btn" id="btn-savemodel">Zapisz</button>
+              </div>
+            </label>
+            <button class="btn ghost" id="btn-test">Przetestuj mózg</button>
+          </div>
+
+          <div class="group">
+            <div class="group-title">Głos</div>
+            <label class="field check"><input id="set-tts" type="checkbox" checked /><span>Jarvis mówi na głos</span></label>
+            <label class="field">
+              <span>Głos</span>
+              <select id="set-voice" class="input"></select>
+            </label>
+            <label class="field">
+              <span>Tempo mowy</span>
+              <input id="set-rate" type="range" min="0.7" max="1.5" step="0.05" value="1" />
+            </label>
+            <div class="muted" id="set-note"></div>
+          </div>
         </div>
       </section>
     </main>
+    <div id="toast" class="toast"></div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
