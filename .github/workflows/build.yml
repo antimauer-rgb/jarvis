@@ -26,6 +26,19 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Rust check (errors as annotations)
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          New-Item -ItemType Directory -Force -Path ../dist | Out-Null
+          if (-not (Test-Path ../dist/index.html)) { Set-Content ../dist/index.html '<html></html>' }
+          $out = cargo check --message-format short 2>&1 | ForEach-Object { "$_" }
+          $out | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
+          $errs = $out | Where-Object { $_ -match 'error' -and $_ -notmatch '^\s*Compiling' }
+          $i = 0
+          foreach ($e in $errs) { if ($i -lt 15) { Write-Host "::error::$e" }; $i++ }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Install frontend dependencies
         run: npm ci
 
