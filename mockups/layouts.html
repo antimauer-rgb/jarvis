@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--pink:#ff2bd6;--hot:#ff4fa3;--ink:#07030a;--glass:rgba(18,6,24,.55);--line:rgba(255,120,230,.28)}
+body{width:1800px;background:#030104;font-family:'Segoe UI',sans-serif;color:#f6e9ff;padding:40px 40px 20px}
+h1{font-family:'Old English Text MT','UnifrakturCook',Georgia,serif;font-size:44px;font-weight:400;letter-spacing:2px;margin-bottom:6px;color:#fff;text-shadow:0 0 18px var(--pink)}
+.sub{opacity:.6;font-size:15px;letter-spacing:4px;text-transform:uppercase;margin-bottom:34px}
+.wrap{margin-bottom:46px}
+.tag{font-size:15px;letter-spacing:3px;text-transform:uppercase;color:var(--hot);margin-bottom:10px}
+.tag b{color:#fff;font-weight:600}
+.win{position:relative;width:1720px;height:620px;border-radius:26px;overflow:hidden;border:1px solid var(--line);box-shadow:0 0 60px rgba(255,43,214,.25),inset 0 0 0 1px rgba(255,255,255,.04);background:#05020a}
+.bg{position:absolute;inset:-30px;background:url('../assets/bg.jpg') center/cover;filter:blur(7px) brightness(.55) saturate(1.2)}
+.shade{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,rgba(0,0,0,.15),rgba(0,0,0,.7))}
+.title{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;padding:0 18px;gap:12px;background:linear-gradient(rgba(10,2,16,.75),rgba(10,2,16,0));z-index:5}
+.title .logo{font-family:'Old English Text MT',Georgia,serif;font-size:22px;color:#fff;text-shadow:0 0 10px var(--pink)}
+.title .sp{flex:1}
+.dot{width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.08)}
+.dot.x{background:var(--pink);border-color:var(--pink);box-shadow:0 0 10px var(--pink)}
+.glass{position:absolute;background:var(--glass);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:22px;box-shadow:0 8px 40px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08)}
+.orb{position:absolute}
+.orb svg{width:100%;height:100%;overflow:visible}
+.msg{padding:10px 14px;border-radius:18px;font-size:14px;line-height:1.35;max-width:82%;margin-bottom:9px}
+.me{background:linear-gradient(135deg,#ff2bd6,#a1139a);margin-left:auto;border-bottom-right-radius:5px}
+.ai{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);border-bottom-left-radius:5px}
+.input{display:flex;align-items:center;gap:10px;height:46px;border-radius:23px;background:rgba(255,255,255,.07);border:1px solid var(--line);padding:0 16px;font-size:14px;opacity:.9}
+.mic{width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff7be9,#ff2bd6 55%,#6a0c63);box-shadow:0 0 24px var(--pink);display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
+.mic.off{background:rgba(255,255,255,.08);box-shadow:none;border:1px solid var(--line)}
+.lbl{font-size:11px;letter-spacing:3px;text-transform:uppercase;color:var(--hot);margin-bottom:10px}
+.row{font-size:13px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.08);display:flex;justify-content:space-between;opacity:.9}
+.bar{height:5px;border-radius:3px;background:rgba(255,255,255,.1);margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--pink),#fff)}
+.rail{display:flex;flex-direction:column;gap:14px;align-items:center}
+.ic{width:46px;height:46px;border-radius:15px;background:rgba(255,255,255,.07);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:19px}
+.ic.on{background:linear-gradient(135deg,#ff2bd6,#8d1190);box-shadow:0 0 18px var(--pink)}
+.wave{display:flex;gap:3px;align-items:center;height:30px}.wave i{width:3px;border-radius:2px;background:var(--hot)}
+.big{font-family:'Old English Text MT',Georgia,serif;font-size:30px;text-shadow:0 0 14px var(--pink)}
+.tabbar{display:flex;justify-content:space-around;align-items:center}
+.tab{font-size:11px;letter-spacing:2px;text-transform:uppercase;text-align:center;opacity:.6}.tab.on{opacity:1;color:#fff;text-shadow:0 0 10px var(--pink)}
+.chip{display:inline-block;padding:5px 12px;border-radius:14px;font-size:12px;background:rgba(255,43,214,.15);border:1px solid var(--line);margin:0 6px 6px 0}
+.tbicons{display:flex;gap:26px;margin-left:34px}.tbicons b{font-weight:400;font-size:20px;color:rgba(255,255,255,.55)}.tbicons b.on{color:#fff;text-shadow:0 0 12px var(--pink),0 0 24px var(--pink)}
+.win.A{border:2px solid rgba(255,80,225,.75);box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 50px rgba(255,43,214,.45),inset 0 0 40px rgba(255,43,214,.18)}
+</style></head><body>
+<h1>JARVIS</h1><div class="sub">3 koncepcje layoutu · goth × y2k × iOS × Stark</div>
+
+<!-- A -->
+<div class="wrap"><div class="tag"><b>A · „CORE”</b> — model 3D w centrum, czat jako szklany panel z prawej, pasek narzędzi po lewej</div>
+<div class="win A"><div class="bg"></div><div class="shade"></div>
+<div class="title"><span class="logo">Jarvis</span><span class="tbicons"><b class="on">◉</b><b>✦</b><b>☍</b><b>▤</b><b>⚙</b></span><span class="sp"></span><span style="font-size:12px;opacity:.6;letter-spacing:2px">● ONLINE · CLAUDE</span><span class="dot"></span><span class="dot"></span><span class="dot x"></span></div>
+<div class="orb" id="o1" style="left:40px;top:60px;width:800px;height:540px"></div>
+<div style="position:absolute;left:40px;width:800px;bottom:26px;text-align:center"><div class="wave" id="w1" style="justify-content:center"></div><div style="font-size:13px;opacity:.7;letter-spacing:3px;margin-top:6px">SŁUCHAM…</div></div>
+<div class="glass" style="right:22px;top:60px;width:760px;height:540px;width:640px;padding:20px;display:flex;flex-direction:column">
+<div class="lbl">Rozmowa</div>
+<div style="flex:1;overflow:hidden"><div class="msg ai">Dobry wieczór. Wszystkie systemy działają. Czym się dziś zajmiemy?</div><div class="msg me">Przypomnij mi, co ustaliliśmy wczoraj o projekcie.</div><div class="msg ai">Wczoraj wybraliśmy Tauri i styl goth‑y2k. Zapisałem to w pamięci.</div></div>
+<div style="display:flex;gap:10px"><div class="input" style="flex:1">Napisz wiadomość…</div><div class="mic">🎙</div></div></div></div></div>
+
+<!-- B -->
+<div class="wrap"><div class="tag"><b>B · „HUD”</b> — pełnoekranowy model 3D, widgety orbitują dookoła (pamięć, wiedza, status), czat jako dolny pasek</div>
+<div class="win"><div class="bg"></div><div class="shade"></div>
+<div class="title"><span class="logo">Jarvis</span><span class="sp"></span><span class="dot"></span><span class="dot"></span><span class="dot x"></span></div>
+<div class="orb" id="o2" style="left:410px;top:20px;width:900px;height:600px"></div>
+<div class="glass" style="left:30px;top:80px;width:330px;height:230px;padding:18px"><div class="lbl">Pamięć</div><div class="row"><span>Preferencje usera</span><span>128</span></div><div class="row"><span>Projekty</span><span>14</span></div><div class="row"><span>Ostatnia rozmowa</span><span>2 min</span></div></div>
+<div class="glass" style="left:30px;top:330px;width:330px;height:200px;padding:18px"><div class="lbl">Samorozwój</div><div style="font-size:13px">Rust · Tauri <div class="bar"><i style="width:72%"></i></div></div><div style="font-size:13px;margin-top:12px">Preferencje Twoje <div class="bar"><i style="width:48%"></i></div></div><div style="font-size:13px;margin-top:12px">Nowa wiedza dziś <div class="bar"><i style="width:30%"></i></div></div></div>
+<div class="glass" style="right:30px;top:80px;width:330px;height:150px;padding:18px"><div class="lbl">System</div><div class="row"><span>Mikrofon</span><span style="color:var(--hot)">ON</span></div><div class="row"><span>Mózg</span><span>Claude</span></div></div>
+<div class="glass" style="right:30px;top:250px;width:330px;height:280px;padding:18px"><div class="lbl">Ostatnie</div><div class="msg ai" style="max-width:100%;font-size:13px">Znalazłem 3 nowe źródła o Tauri 2.</div><div class="chip">zapisz</div><div class="chip">nauczyć się</div><div class="chip">ignoruj</div></div>
+<div class="glass" style="left:330px;right:330px;bottom:22px;height:66px;border-radius:33px;display:flex;align-items:center;gap:12px;padding:0 10px"><div class="mic off">🎙</div><div style="flex:1;font-size:14px;opacity:.7">Powiedz coś albo napisz do Jarvisa…</div><div class="mic" style="width:46px;height:46px">➤</div></div></div></div>
+
+<!-- C -->
+<div class="wrap"><div class="tag"><b>C · „iOS TABS”</b> — jak aplikacja iOS: czat na pierwszym planie, mały model 3D w nagłówku, dolny tab‑bar (Czat · Pamięć · Wiedza · Ustawienia)</div>
+<div class="win"><div class="bg"></div><div class="shade"></div>
+<div class="title"><span class="logo">Jarvis</span><span class="sp"></span><span class="dot"></span><span class="dot"></span><span class="dot x"></span></div>
+<div class="glass" style="left:30px;top:60px;width:430px;height:550px;overflow:hidden"><div class="orb" id="o3" style="left:-10px;top:-20px;width:450px;height:360px"></div><div style="position:absolute;bottom:22px;left:0;right:0;text-align:center"><div class="big">Jarvis</div><div style="font-size:12px;letter-spacing:4px;opacity:.65;margin-top:4px">GOTOWY · SŁUCHAM</div><div class="wave" id="w3" style="justify-content:center;margin-top:12px"></div></div></div>
+<div class="glass" style="left:480px;top:60px;right:30px;height:550px;padding:22px;display:flex;flex-direction:column">
+<div style="flex:1;overflow:hidden"><div class="msg ai" style="font-size:15px">Witaj z powrotem. Mam trzy nowe rzeczy w pamięci.</div><div class="msg me" style="font-size:15px">Pokaż mi je.</div><div class="msg ai" style="font-size:15px">1) Lubisz styl goth‑y2k. 2) Projekt w Tauri. 3) Wolisz krótkie odpowiedzi.</div></div>
+<div style="display:flex;gap:10px;margin-bottom:14px"><div class="input" style="flex:1">Napisz wiadomość…</div><div class="mic">🎙</div></div>
+<div class="glass tabbar" style="position:relative;height:60px;border-radius:30px;background:rgba(0,0,0,.4)"><div class="tab on">◉<br>Czat</div><div class="tab">✦<br>Pamięć</div><div class="tab">☍<br>Wiedza</div><div class="tab">⚙<br>Ustawienia</div></div></div></div></div>
+
+<script>
+function orb(id){const el=document.getElementById(id);let s='<svg viewBox="-300 -200 600 400">';
+for(let i=0;i<26;i++){const rx=40+i*9,ry=22+i*5.5,rot=i*14,op=.9-i*.028;
+s+=`<ellipse rx="${rx}" ry="${ry}" transform="rotate(${rot}) " fill="none" stroke="${i%4==0?'#ff4fd8':'#fff'}" stroke-opacity="${op}" stroke-width="${i%5==0?1.6:.6}"/>`}
+s+=`<ellipse rx="34" ry="22" fill="#000"/><circle r="4" fill="#ff2bd6"/></svg>`;el.innerHTML=s}
+['o1','o2','o3'].forEach(orb);
+function wave(id,n){const e=document.getElementById(id);let h='';for(let i=0;i<n;i++){h+=`<i style="height:${6+Math.abs(Math.sin(i*.6))*22+(i%3)*3}px"></i>`}e.innerHTML=h}
+wave('w1',40);wave('w3',26);
+</script></body></html>

@@ -1,0 +1,10 @@
+<!DOCTYPE html><html><body style="margin:0;background:transparent"><svg width="1024" height="1024" viewBox="-512 -512 1024 1024" xmlns="http://www.w3.org/2000/svg">
+<defs><radialGradient id="g"><stop offset="0" stop-color="#3a0a3a"/><stop offset="1" stop-color="#060108"/></radialGradient></defs>
+<rect x="-512" y="-512" width="1024" height="1024" rx="230" fill="url(#g)"/>
+<g fill="none" id="r"></g>
+<ellipse rx="95" ry="70" fill="#000" stroke="#ff2bd6" stroke-width="6"/>
+<script>
+const r=document.getElementById('r');let h='';
+for(let i=0;i<22;i++){h+=`<ellipse rx="${130+i*17}" ry="${80+i*11}" transform="rotate(${i*15})" stroke="${i%4==0?'#ff2bd6':'#ffffff'}" stroke-opacity="${.95-i*.03}" stroke-width="${i%5==0?5:2.2}"/>`}
+r.innerHTML=h;
+</script></svg></body></html>
