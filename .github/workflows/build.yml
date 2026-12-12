@@ -40,6 +40,7 @@ jobs:
           $lines | Select-Object -First 80 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           $lines | Select-Object -First 80 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { $lines | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$_" } }
           if ($code -ne 0) { exit 1 }
 
       - name: Install frontend dependencies
