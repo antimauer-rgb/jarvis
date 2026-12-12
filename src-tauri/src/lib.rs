@@ -122,6 +122,75 @@ async fn install_voice_pack(app: AppHandle, voice: String) -> Result<(), String>
     voicepack::install(app, voice).await
 }
 
+#[tauri::command]
+fn set_api_key(key: String) -> Result<(), String> {
+    claude::store_key(&key)
+}
+
+#[tauri::command]
+fn has_api_key() -> bool {
+    claude::load_key().is_some()
+}
+
+#[tauri::command]
+fn list_memories(state: State<'_, AppState>) -> Result<Vec<db::Item>, String> {
+    let c = state.db.lock().unwrap();
+    db::list_memories(&c, 500).map_err(err)
+}
+
+#[tauri::command]
+fn delete_memory(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::delete_memory(&c, id).map_err(err)
+}
+
+#[tauri::command]
+fn list_knowledge(state: State<'_, AppState>) -> Result<Vec<db::Item>, String> {
+    let c = state.db.lock().unwrap();
+    db::list_knowledge(&c, 500).map_err(err)
+}
+
+#[tauri::command]
+fn delete_knowledge(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::delete_knowledge(&c, id).map_err(err)
+}
+
+#[tauri::command]
+async fn reflect(state: State<'_, AppState>) -> Result<String, String> {
+    claude::reflect(state.db.clone()).await
+}
+
+#[tauri::command]
+fn get_setting(state: State<'_, AppState>, key: String) -> Option<String> {
+    let c = state.db.lock().unwrap();
+    db::get_setting(&c, &key)
+}
+
+#[tauri::command]
+fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::set_setting(&c, &key, &value).map_err(err)
+}
+
+#[tauri::command]
+fn load_history(state: State<'_, AppState>, limit: i64) -> Result<Vec<db::Msg>, String> {
+    let c = state.db.lock().unwrap();
+    db::recent_messages(&c, limit).map_err(err)
+}
+
+#[tauri::command]
+fn save_message(state: State<'_, AppState>, role: String, content: String) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::add_message(&c, &role, &content).map_err(err)
+}
+
+#[tauri::command]
+fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    let c = state.db.lock().unwrap();
+    db::clear_messages(&c).map_err(err)
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
