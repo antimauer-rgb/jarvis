@@ -77,7 +77,12 @@ nie opisuj ich, powiedz tylko naturalnie, co robisz.\n\
 <<open: Spotify>> uruchamia aplikację zainstalowaną na komputerze (nazwa jak w menu Start) albo otwiera adres https://...\n\
 <<map: Kraków Rynek Główny>> pokazuje miejsce na mapie w Twojej aplikacji\n\
 <<ui: nazwa>> steruje aplikacją Jarvis. Dostępne: fullscreen, windowed, hide (schowaj do zasobnika), mic_off, \
-core, chat, map, memory, knowledge, settings, clear (wyczyść rozmowę)\n\
+mic_on, mic_off, core, chat, map, memory, knowledge, settings, clear (wyczyść rozmowę)\n\
+<<mic: nazwa>> wybiera mikrofon (nazwa lub jej fragment z listy urządzeń w stanie aplikacji)\n\
+<<speaker: nazwa>> wybiera głośnik lub słuchawki (jw.)\n\
+<<voice: darkman>> zmienia Twój głos: darkman lub mc_speech (męskie), gosia (żeński)\n\
+<<speed: 1.1>> tempo Twojej mowy (0.7 wolniej, 1 normalnie, 1.4 szybciej)\n\
+<<volume: 80>> głośność Twojego głosu, 0-100\n\
 <<remember: jedno zdanie>> zapisuje trwały fakt o użytkowniku (preferencje, projekty, ustalenia, imiona)\n\
 <<learn: temat | treść>> zapisuje ogólną wiedzę, której się nauczyłeś\n\
 Zapamiętuj dyskretnie, bez ogłaszania. Nie zmyślaj wspomnień: jeśli czegoś nie ma poniżej, powiedz to wprost. \

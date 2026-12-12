@@ -1,4 +1,4 @@
-// STT: natywne rozpoznawanie mowy Windows (Rust), TTS: SpeechSynthesis (głosy Windows).
+// Głos: STT (nagrywanie + Whisper) i TTS (Piper) działają w Rust, tutaj tylko zdarzenia i sterowanie.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -8,164 +8,121 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 export class Voice {
   micOn = false;
   ttsOn = true;
-  rate = 1;
-  voiceName = "";
+  packReady = false; // Piper + wybrany głos są zainstalowane
+  micDevice: string | null = null;
 
   onFinal: (text: string) => void = () => {};
-  onInterim: (text: string) => void = () => {};
   onState: (s: VoiceState) => void = () => {};
   onError: (msg: string) => void = () => {};
   onMicChange: (on: boolean) => void = () => {};
   onLevel: (l: number) => void = () => {}; // poziom głosu Jarvisa
   onUserLevel: (l: number) => void = () => {}; // poziom Twojego głosu
+  onBusy: (busy: boolean) => void = () => {}; // Whisper rozpoznaje
 
   private speaking = false;
-  private starting = false;
-  private pulse = 0;
-  private stream: MediaStream | null = null;
-  private ctx: AudioContext | null = null;
-  private meter = 0;
-  private metered = false;
+  private fbTimer = 0;
 
   constructor() {
     if (!inTauri) return;
     listen<{ text: string }>("stt-result", (e) => {
-      if (this.micOn && !this.speaking) this.onFinal(e.payload.text);
+      if (this.micOn) this.onFinal(e.payload.text);
     });
-    listen<{ text: string }>("stt-hypothesis", (e) => {
-      if (!this.micOn || this.speaking) return;
-      this.onInterim(e.payload.text);
-      if (!this.metered) this.onUserLevel(0.35 + Math.random() * 0.55);
+    listen<{ level: number }>("mic-level", (e) => this.onUserLevel(e.payload.level));
+    listen<{ busy: boolean }>("stt-busy", (e) => this.onBusy(e.payload.busy));
+    listen<{ message: string }>("stt-error", (e) => this.onError(e.payload.message));
+    listen<{ message: string }>("tts-error", (e) => this.onError(e.payload.message));
+    listen<{ level: number }>("tts-level", (e) => this.onLevel(e.payload.level));
+    listen("tts-start", () => {
+      this.speaking = true;
+      this.onState("speaking");
     });
-    listen("stt-ended", () => {
-      if (this.micOn && !this.speaking) setTimeout(() => void this.start(), 300);
+    listen("tts-end", () => {
+      this.speaking = false;
+      this.onState(this.micOn ? "listening" : "idle");
     });
   }
 
   async setMic(on: boolean) {
-    this.micOn = on;
-    this.onMicChange(on);
+    if (!inTauri) return;
     if (on) {
-      await this.start();
-      void this.startMeter();
+      try {
+        await invoke("mic_start", { device: this.micDevice });
+        this.micOn = true;
+        this.onMicChange(true);
+        this.onState(this.speaking ? "speaking" : "listening");
+      } catch (e) {
+        this.micOn = false;
+        this.onMicChange(false);
+        this.onError(String(e));
+      }
     } else {
-      await this.stop();
-      this.stopMeter();
-    }
-  }
-
-  private state(): VoiceState {
-    return this.speaking ? "speaking" : this.micOn ? "listening" : "idle";
-  }
-
-  private async start() {
-    if (!inTauri || !this.micOn || this.speaking || this.starting) return;
-    this.starting = true;
-    try {
-      await invoke("stt_start");
-      this.onState(this.state());
-    } catch (e) {
       this.micOn = false;
       this.onMicChange(false);
-      this.stopMeter();
-      this.onError(String(e));
-    } finally {
-      this.starting = false;
-    }
-  }
-
-  private async stop() {
-    if (inTauri) {
       try {
-        await invoke("stt_stop");
+        await invoke("mic_stop");
       } catch {}
-    }
-    this.onState(this.state());
-  }
-
-  // poziom Twojego głosu z mikrofonu (tylko do wizualizacji)
-  private async startMeter() {
-    if (this.stream || !navigator.mediaDevices?.getUserMedia) return;
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      this.ctx = new AudioContext();
-      const src = this.ctx.createMediaStreamSource(this.stream);
-      const an = this.ctx.createAnalyser();
-      an.fftSize = 256;
-      src.connect(an);
-      const buf = new Uint8Array(an.fftSize);
-      this.metered = true;
-      this.meter = window.setInterval(() => {
-        if (this.speaking) return this.onUserLevel(0);
-        an.getByteTimeDomainData(buf);
-        let sum = 0;
-        for (const b of buf) sum += ((b - 128) / 128) ** 2;
-        this.onUserLevel(Math.min(1, Math.sqrt(sum / buf.length) * 7));
-      }, 60);
-    } catch {
-      this.metered = false; // bez zgody w przeglądarce zostaje animacja z rozpoznawania
+      this.onUserLevel(0);
+      this.onState(this.speaking ? "speaking" : "idle");
     }
   }
 
-  private stopMeter() {
-    clearInterval(this.meter);
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
-    void this.ctx?.close();
-    this.ctx = null;
-    this.metered = false;
-    this.onUserLevel(0);
-  }
-
-  voices(): SpeechSynthesisVoice[] {
-    return window.speechSynthesis?.getVoices?.() ?? [];
-  }
-
-  private pickVoice(): SpeechSynthesisVoice | undefined {
-    const all = this.voices();
-    return (
-      all.find((v) => v.name === this.voiceName) ||
-      all.find((v) => v.lang?.toLowerCase().startsWith("pl")) ||
-      undefined
-    );
+  /** Po zmianie mikrofonu: uruchom nagrywanie od nowa na nowym urządzeniu. */
+  async restartMic() {
+    if (!this.micOn) return;
+    await this.setMic(true);
   }
 
   speak(text: string) {
-    if (!this.ttsOn || !("speechSynthesis" in window)) return;
+    if (!this.ttsOn || !inTauri) return;
     const clean = text.replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
     if (!clean) return;
-    this.cancelSpeech();
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = "pl-PL";
-    u.rate = this.rate;
-    const v = this.pickVoice();
-    if (v) {
-      u.voice = v;
-      u.lang = v.lang;
+    if (this.packReady) {
+      for (const part of splitSentences(clean)) void invoke("tts_speak", { text: part });
+    } else {
+      this.speakFallback(clean);
     }
+  }
+
+  cancelSpeech() {
+    if (inTauri) void invoke("tts_stop");
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
+  // awaryjnie, gdy pakiet głosu nie jest pobrany: głos systemowy przeglądarki
+  private speakFallback(text: string) {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "pl-PL";
+    const v = window.speechSynthesis.getVoices().find((x) => x.lang?.toLowerCase().startsWith("pl"));
+    if (v) u.voice = v;
     u.onstart = () => {
-      this.speaking = true;
-      void this.stop(); // nie słuchaj własnego głosu
       this.onState("speaking");
-      this.pulse = window.setInterval(() => this.onLevel(0.25 + Math.random() * 0.65), 90);
+      this.fbTimer = window.setInterval(() => this.onLevel(0.25 + Math.random() * 0.6), 90);
     };
     const done = () => {
-      clearInterval(this.pulse);
+      clearInterval(this.fbTimer);
       this.onLevel(0);
-      this.speaking = false;
-      this.onState(this.state());
-      if (this.micOn) void this.start();
+      this.onState(this.micOn ? "listening" : "idle");
     };
     u.onend = done;
     u.onerror = done;
     window.speechSynthesis.speak(u);
   }
+}
 
-  cancelSpeech() {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+/** Dzieli odpowiedź na zdania (pierwsze szybciej gotowe), bardzo krótkie sklejając z następnym. */
+function splitSentences(text: string): string[] {
+  const raw = text.match(/[^.!?…]+[.!?…]*\s*/g) ?? [text];
+  const out: string[] = [];
+  let buf = "";
+  for (const r of raw) {
+    buf += r;
+    if (buf.trim().length >= 28) {
+      out.push(buf.trim());
+      buf = "";
+    }
   }
-
-  get isSpeaking() {
-    return this.speaking;
-  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
 }

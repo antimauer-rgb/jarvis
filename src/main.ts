@@ -92,6 +92,8 @@ let userLevel = 0;
 let userShown = 0;
 setInterval(() => {
   userShown += (userLevel - userShown) * 0.5;
+  const mf = document.getElementById("meter-fill");
+  if (mf) mf.style.width = `${Math.min(100, userShown * 100)}%`;
   userLevel *= 0.78;
   const t = Date.now() / 120;
   ubars.forEach((b, i) => {
@@ -185,12 +187,12 @@ voice.onError = (m) => {
   addMsg("sys err", m);
   toast(m);
 };
-voice.onInterim = (t) => {
-  if (isAwake() || WAKE.test(t)) showUserCaption(t);
+voice.onBusy = (b) => {
+  if (b) showUserCaption("…");
 };
 voice.onFinal = (t) => onHeard(t);
-micBtn.addEventListener("click", () => void voice.setMic(!voice.micOn));
-listen("toggle-mic", () => void voice.setMic(!voice.micOn));
+micBtn.addEventListener("click", () => void setMicSafe(!voice.micOn));
+listen("toggle-mic", () => void setMicSafe(!voice.micOn));
 
 // ---------- czat ----------
 function addMsg(cls: string, text: string): HTMLDivElement {
@@ -271,6 +273,37 @@ async function runDirectives(raw: string) {
         case "ui":
           await uiCommand(arg.toLowerCase());
           break;
+        case "mic": {
+          await refreshDevices();
+          const n = pick(devices.inputs, arg);
+          if (n) {
+            await chooseMic(n);
+            toast(`Mikrofon: ${n}`);
+          } else toast(`Nie znam mikrofonu „${arg}”`);
+          break;
+        }
+        case "speaker": {
+          await refreshDevices();
+          const n = pick(devices.outputs, arg);
+          if (n) {
+            await chooseOut(n);
+            toast(`Głośnik: ${n}`);
+          } else toast(`Nie znam głośnika „${arg}”`);
+          break;
+        }
+        case "voice":
+          await chooseVoice(arg.toLowerCase().replace(/\s+/g, "_"));
+          break;
+        case "speed": {
+          const v = parseFloat(arg.replace(",", "."));
+          if (!isNaN(v)) setSpeed(v);
+          break;
+        }
+        case "volume": {
+          const v = parseFloat(arg.replace(",", "."));
+          if (!isNaN(v)) setVolumePct(v);
+          break;
+        }
         case "remember":
           if (arg) await call("remember_cmd", { kind: "fakt", content: arg });
           break;
@@ -300,6 +333,9 @@ async function uiCommand(cmd: string) {
       break;
     case "mic_off":
       await voice.setMic(false);
+      break;
+    case "mic_on":
+      await setMicSafe(true);
       break;
     case "clear":
       await clearChat();
@@ -337,7 +373,7 @@ async function send(text: string, opts: { voice?: boolean } = {}) {
   try {
     reply = await call<string>("send_message", {
       history: history.slice(-24),
-      now: new Date().toLocaleString("pl-PL", { dateStyle: "full", timeStyle: "short" }),
+      now: new Date().toLocaleString("pl-PL", { dateStyle: "full", timeStyle: "short" }) + "\n\n" + stateInfo(),
     });
   } catch (e) {
     cur()?.classList.remove("typing");
@@ -507,28 +543,194 @@ $("#map-form").addEventListener("submit", (e) => {
   if (q) void showMap(q);
 });
 
-// ---------- ustawienia ----------
-const setTts = $<HTMLInputElement>("#set-tts");
+// ---------- dźwięk: mikrofon, głośnik, głos ----------
+type Devices = { inputs: string[]; outputs: string[]; default_in: string | null; default_out: string | null };
+type PackStatus = { piper: boolean; whisper: boolean; stt_model: boolean; voices: string[] };
+const VOICE_LABEL: Record<string, string> = {
+  darkman: "Darkman (męski)",
+  mc_speech: "MC Speech (męski)",
+  gosia: "Gosia (żeński)",
+};
+const audio = { voice: "darkman", speed: 1, volume: 1, out: null as string | null, tts: true };
+let devices: Devices = { inputs: [], outputs: [], default_in: null, default_out: null };
+let pack: PackStatus = { piper: false, whisper: false, stt_model: false, voices: [] };
+
+const setMic = $<HTMLSelectElement>("#set-mic");
+const setOut = $<HTMLSelectElement>("#set-out");
 const setVoice = $<HTMLSelectElement>("#set-voice");
 const setRate = $<HTMLInputElement>("#set-rate");
+const setVolume = $<HTMLInputElement>("#set-volume");
+const setTts = $<HTMLInputElement>("#set-tts");
+const sttReady = () => pack.whisper && pack.stt_model;
 
-function fillVoices() {
-  const vs = voice.voices();
-  const current = voice.voiceName;
-  setVoice.innerHTML = '<option value="">Automatycznie (polski)</option>';
-  for (const v of vs) {
-    const o = document.createElement("option");
-    o.value = v.name;
-    o.textContent = `${v.name} (${v.lang})`;
-    if (v.name === current) o.selected = true;
-    setVoice.appendChild(o);
+async function setMicSafe(on: boolean) {
+  if (on && !sttReady()) {
+    addMsg("sys err", "Żeby mnie słyszeć, potrzebuję pakietu głosu. Pobierz go w Ustawieniach (sekcja „Głos i dźwięk”).");
+    showView("settings");
+    return;
   }
-  const hasPl = vs.some((v) => v.lang?.toLowerCase().startsWith("pl"));
-  $("#set-note").textContent =
-    (hasPl ? "" : "Nie widzę polskiego głosu Windows. Doinstaluj go: Ustawienia > Czas i język > Mowa. ") +
-    "Rozpoznawanie mowy używa Windows: włącz „Rozpoznawanie mowy online” (Prywatność > Mowa) i dostęp aplikacji klasycznych do mikrofonu.";
+  await voice.setMic(on);
 }
-if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = fillVoices;
+
+function applyTts() {
+  voice.ttsOn = audio.tts;
+  voice.packReady = pack.piper && pack.voices.includes(audio.voice);
+  void call("tts_config", { voice: audio.voice, speed: audio.speed, output: audio.out, volume: audio.volume });
+}
+
+function fillSelect(el: HTMLSelectElement, names: string[], current: string | null, def: string | null) {
+  el.innerHTML = "";
+  const o = document.createElement("option");
+  o.value = "";
+  o.textContent = `Domyślne systemowe${def ? ` (${def})` : ""}`;
+  el.appendChild(o);
+  for (const n of names) {
+    const x = document.createElement("option");
+    x.value = n;
+    x.textContent = n;
+    el.appendChild(x);
+  }
+  el.value = current && names.includes(current) ? current : "";
+}
+
+async function refreshDevices() {
+  devices = await call<Devices>("audio_devices");
+  fillSelect(setMic, devices.inputs, voice.micDevice, devices.default_in);
+  fillSelect(setOut, devices.outputs, audio.out, devices.default_out);
+}
+
+async function refreshPack() {
+  pack = await call<PackStatus>("voice_status");
+  applyTts();
+  const ok = (b: boolean) => (b ? "tak" : "nie");
+  $("#pack-status").textContent =
+    `Silnik głosu: ${ok(pack.piper)} · rozpoznawanie mowy: ${ok(pack.whisper && pack.stt_model)} · ` +
+    `pobrane głosy: ${pack.voices.map((v) => VOICE_LABEL[v] ?? v).join(", ") || "brak"}`;
+  const complete = pack.piper && sttReady() && pack.voices.includes(audio.voice);
+  const btn = $<HTMLButtonElement>("#btn-pack");
+  btn.disabled = complete;
+  btn.textContent = complete ? "Pakiet głosu zainstalowany" : "Pobierz pakiet głosu (ok. 280 MB)";
+}
+
+async function installPack(voiceId: string) {
+  const dl = $("#dl");
+  dl.hidden = false;
+  $("#dl-label").textContent = "Start…";
+  ($("#dl-fill") as HTMLElement).style.width = "0%";
+  $<HTMLButtonElement>("#btn-pack").disabled = true;
+  try {
+    await call("install_voice_pack", { voice: voiceId });
+    toast("Pakiet głosu zainstalowany");
+  } catch (e) {
+    $("#dl-label").textContent = String(e);
+    toast(String(e));
+    await sleep(4000);
+  } finally {
+    dl.hidden = true;
+    await refreshPack();
+    if (voice.micOn) void voice.restartMic();
+  }
+}
+listen<{ label: string; done: number; total: number; step: number; steps: number }>("dl-progress", (e) => {
+  const { label, done, total, step, steps } = e.payload;
+  const mb = (n: number) => (n / 1048576).toFixed(0);
+  $("#dl-label").textContent = `${step}/${steps} · ${label}: ${mb(done)}${total ? ` / ${mb(total)}` : ""} MB`;
+  ($("#dl-fill") as HTMLElement).style.width = total ? `${Math.min(100, (done / total) * 100)}%` : "50%";
+});
+
+async function chooseMic(name: string | null) {
+  voice.micDevice = name;
+  setMic.value = name ?? "";
+  await call("set_setting", { key: "mic_device", value: name ?? "" });
+  await voice.restartMic();
+}
+async function chooseOut(name: string | null) {
+  audio.out = name;
+  setOut.value = name ?? "";
+  await call("set_setting", { key: "out_device", value: name ?? "" });
+  applyTts();
+}
+async function chooseVoice(id: string) {
+  if (!VOICE_LABEL[id]) return;
+  audio.voice = id;
+  setVoice.value = id;
+  await call("set_setting", { key: "tts_voice", value: id });
+  if (pack.voices.includes(id)) applyTts();
+  else await installPack(id);
+}
+function setSpeed(v: number) {
+  audio.speed = Math.min(1.4, Math.max(0.7, v));
+  setRate.value = String(audio.speed);
+  void call("set_setting", { key: "tts_speed", value: String(audio.speed) });
+  applyTts();
+}
+function setVolumePct(pct: number) {
+  audio.volume = Math.min(150, Math.max(0, pct)) / 100;
+  setVolume.value = String(Math.round(audio.volume * 100));
+  void call("set_setting", { key: "tts_volume", value: String(audio.volume) });
+  applyTts();
+}
+const pick = (list: string[], q: string) => {
+  const n = q.toLowerCase().trim();
+  return list.find((x) => x.toLowerCase() === n) ?? list.find((x) => x.toLowerCase().includes(n)) ?? null;
+};
+
+// stan aplikacji dla mózgu (żeby mógł sterować głosem)
+function stateInfo(): string {
+  return (
+    `Stan aplikacji: mikrofon ${voice.micOn ? "włączony" : "wyłączony"}; ` +
+    `wybrany mikrofon: ${voice.micDevice ?? "domyślny (" + (devices.default_in ?? "?") + ")"}; ` +
+    `dostępne mikrofony: ${devices.inputs.join(" | ") || "brak"}. ` +
+    `Wybrany głośnik: ${audio.out ?? "domyślny (" + (devices.default_out ?? "?") + ")"}; ` +
+    `dostępne głośniki: ${devices.outputs.join(" | ") || "brak"}. ` +
+    `Twój głos: ${audio.voice}, tempo ${audio.speed}, głośność ${Math.round(audio.volume * 100)}%. ` +
+    `Mówienie na głos: ${audio.tts ? "włączone" : "wyłączone"}.`
+  );
+}
+
+async function initAudio() {
+  const g = (k: string) => call<string | null>("get_setting", { key: k });
+  const [md, od, tv, ts, tvol, tts] = await Promise.all([
+    g("mic_device"), g("out_device"), g("tts_voice"), g("tts_speed"), g("tts_volume"), g("tts"),
+  ]);
+  voice.micDevice = md || null;
+  audio.out = od || null;
+  audio.voice = tv && VOICE_LABEL[tv] ? tv : "darkman";
+  audio.speed = parseFloat(ts || "1") || 1;
+  audio.volume = tvol ? parseFloat(tvol) : 1;
+  audio.tts = tts !== "0";
+  setVoice.value = audio.voice;
+  setRate.value = String(audio.speed);
+  setVolume.value = String(Math.round(audio.volume * 100));
+  setTts.checked = audio.tts;
+  await refreshDevices();
+  await refreshPack();
+}
+
+async function loadAudioSettings() {
+  await refreshDevices();
+  await refreshPack();
+  $("#set-note").textContent =
+    "Pakiet głosu pobiera się raz i działa offline. Mikrofon i głośnik możesz też zmienić głosem, np. „Jarvis, przełącz mikrofon na Arctis”.";
+}
+
+setMic.addEventListener("change", () => void chooseMic(setMic.value || null));
+setOut.addEventListener("change", () => void chooseOut(setOut.value || null));
+setVoice.addEventListener("change", () => void chooseVoice(setVoice.value));
+setRate.addEventListener("change", () => setSpeed(parseFloat(setRate.value)));
+setVolume.addEventListener("change", () => setVolumePct(parseFloat(setVolume.value)));
+setTts.addEventListener("change", () => {
+  audio.tts = setTts.checked;
+  if (!audio.tts) voice.cancelSpeech();
+  void call("set_setting", { key: "tts", value: audio.tts ? "1" : "0" });
+  applyTts();
+});
+$("#btn-pack").addEventListener("click", () => void installPack(audio.voice));
+$("#btn-refresh-dev").addEventListener("click", () => void refreshDevices());
+$("#btn-voicetest").addEventListener("click", () => {
+  voice.cancelSpeech();
+  voice.speak("Cześć, tu Jarvis. Tak brzmi mój głos. Jeśli to słyszysz, głośnik jest ustawiony dobrze.");
+});
 
 async function refreshBrain() {
   const b = await call<BrainStatus>("brain_status");
@@ -540,7 +742,7 @@ async function refreshBrain() {
 }
 
 async function loadSettings() {
-  fillVoices();
+  void loadAudioSettings();
   const b = await refreshBrain();
   $("#brain-status").textContent =
     `Claude Code: ${b.cli ? "znaleziony" : "nie znaleziony"} · klucz API: ${b.has_key ? "jest" : "brak"} · folder roboczy Jarvisa: ${b.workspace}`;
@@ -585,20 +787,6 @@ $("#btn-test").addEventListener("click", () => {
   showView("core");
   void send("Sprawdzam, czy działasz. Odpowiedz jednym krótkim zdaniem.");
 });
-setTts.addEventListener("change", () => {
-  voice.ttsOn = setTts.checked;
-  if (!voice.ttsOn) voice.cancelSpeech();
-  void call("set_setting", { key: "tts", value: setTts.checked ? "1" : "0" });
-});
-setVoice.addEventListener("change", () => {
-  voice.voiceName = setVoice.value;
-  void call("set_setting", { key: "voice", value: setVoice.value });
-});
-setRate.addEventListener("change", () => {
-  voice.rate = parseFloat(setRate.value);
-  void call("set_setting", { key: "rate", value: setRate.value });
-});
-
 // ---------- okno ----------
 let closing = false;
 async function hideToTray() {
@@ -645,20 +833,8 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
 (async function init() {
   await refreshBrain();
 
-  const [tts, vname, rate, mic] = await Promise.all([
-    call<string | null>("get_setting", { key: "tts" }),
-    call<string | null>("get_setting", { key: "voice" }),
-    call<string | null>("get_setting", { key: "rate" }),
-    call<string | null>("get_setting", { key: "mic" }),
-  ]);
-  voice.ttsOn = tts !== "0";
-  setTts.checked = voice.ttsOn;
-  voice.voiceName = vname ?? "";
-  if (rate) {
-    voice.rate = parseFloat(rate) || 1;
-    setRate.value = String(voice.rate);
-  }
-  fillVoices();
+  await initAudio();
+  const mic = await call<string | null>("get_setting", { key: "mic" });
 
   const past = await call<Msg[]>("load_history", { limit: 30 });
   for (const m of past) {
@@ -673,7 +849,9 @@ window.addEventListener("dragstart", (e) => e.preventDefault());
   } else if (!past.length) {
     addMsg("ai", "Cześć, tu Jarvis. Napisz do mnie albo włącz mikrofon i powiedz „Jarvis”.");
   }
+  if (!sttReady() || !pack.piper)
+    addMsg("sys", "Żeby mnie słyszeć i mówić naturalnym głosem, pobierz pakiet głosu: Ustawienia > Głos i dźwięk.");
   setUi("idle");
   updateWake();
-  if (mic === "1") void voice.setMic(true);
+  if (mic === "1" && sttReady()) void voice.setMic(true);
 })();

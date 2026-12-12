@@ -1,7 +1,9 @@
 mod actions;
+mod audio;
 mod claude;
 mod db;
-mod speech;
+mod tts;
+mod voicepack;
 
 use claude::{ChatMsg, Db};
 use std::sync::{Arc, Mutex};
@@ -74,88 +76,50 @@ fn learn_cmd(state: State<'_, AppState>, topic: String, content: String) -> Resu
 }
 
 #[tauri::command]
-async fn stt_start(app: AppHandle, state: State<'_, Arc<speech::Stt>>) -> Result<(), String> {
-    let stt = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || speech::start(app, stt))
-        .await
-        .map_err(err)?
+fn audio_devices() -> audio::Devices {
+    audio::list_devices()
 }
 
 #[tauri::command]
-async fn stt_stop(state: State<'_, Arc<speech::Stt>>) -> Result<(), String> {
-    let stt = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || speech::stop(&stt))
-        .await
-        .map_err(err)
+async fn mic_start(app: AppHandle, device: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mic = app.state::<audio::Mic>();
+        mic.start(app.clone(), device)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
-fn set_api_key(key: String) -> Result<(), String> {
-    claude::store_key(&key)
+fn mic_stop(state: State<'_, audio::Mic>) {
+    state.stop();
 }
 
 #[tauri::command]
-fn has_api_key() -> bool {
-    claude::load_key().is_some()
+fn tts_speak(state: State<'_, tts::Tts>, text: String) {
+    if !text.trim().is_empty() {
+        state.speak(text);
+    }
 }
 
 #[tauri::command]
-fn list_memories(state: State<'_, AppState>) -> Result<Vec<db::Item>, String> {
-    let c = state.db.lock().unwrap();
-    db::list_memories(&c, 500).map_err(err)
+fn tts_stop(state: State<'_, tts::Tts>) {
+    state.stop();
 }
 
 #[tauri::command]
-fn delete_memory(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let c = state.db.lock().unwrap();
-    db::delete_memory(&c, id).map_err(err)
+fn tts_config(state: State<'_, tts::Tts>, voice: String, speed: f32, output: Option<String>, volume: f32) {
+    state.configure(tts::Cfg { voice, speed, output, volume });
 }
 
 #[tauri::command]
-fn list_knowledge(state: State<'_, AppState>) -> Result<Vec<db::Item>, String> {
-    let c = state.db.lock().unwrap();
-    db::list_knowledge(&c, 500).map_err(err)
+fn voice_status(app: AppHandle) -> voicepack::Status {
+    voicepack::status(&app)
 }
 
 #[tauri::command]
-fn delete_knowledge(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let c = state.db.lock().unwrap();
-    db::delete_knowledge(&c, id).map_err(err)
-}
-
-#[tauri::command]
-async fn reflect(state: State<'_, AppState>) -> Result<String, String> {
-    claude::reflect(state.db.clone()).await
-}
-
-#[tauri::command]
-fn get_setting(state: State<'_, AppState>, key: String) -> Option<String> {
-    let c = state.db.lock().unwrap();
-    db::get_setting(&c, &key)
-}
-
-#[tauri::command]
-fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
-    let c = state.db.lock().unwrap();
-    db::set_setting(&c, &key, &value).map_err(err)
-}
-
-#[tauri::command]
-fn load_history(state: State<'_, AppState>, limit: i64) -> Result<Vec<db::Msg>, String> {
-    let c = state.db.lock().unwrap();
-    db::recent_messages(&c, limit).map_err(err)
-}
-
-#[tauri::command]
-fn save_message(state: State<'_, AppState>, role: String, content: String) -> Result<(), String> {
-    let c = state.db.lock().unwrap();
-    db::add_message(&c, &role, &content).map_err(err)
-}
-
-#[tauri::command]
-fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
-    let c = state.db.lock().unwrap();
-    db::clear_messages(&c).map_err(err)
+async fn install_voice_pack(app: AppHandle, voice: String) -> Result<(), String> {
+    voicepack::install(app, voice).await
 }
 
 fn show_main(app: &AppHandle) {
@@ -175,7 +139,10 @@ pub fn run() {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let conn = db::open(&dir.join("jarvis.db")).map_err(|e| e.to_string())?;
             app.manage(AppState { db: Arc::new(Mutex::new(conn)) });
-            app.manage(Arc::new(speech::Stt::default()));
+            let mic = audio::Mic::default();
+            let tts = tts::Tts::new(app.handle().clone(), mic.paused.clone());
+            app.manage(mic);
+            app.manage(tts);
 
             // tray
             let show = MenuItem::with_id(app, "show", "Pokaż Jarvisa", true, None::<&str>)?;
@@ -222,8 +189,14 @@ pub fn run() {
             brain_status,
             remember_cmd,
             learn_cmd,
-            stt_start,
-            stt_stop,
+            audio_devices,
+            mic_start,
+            mic_stop,
+            tts_speak,
+            tts_stop,
+            tts_config,
+            voice_status,
+            install_voice_pack,
             actions::open_target,
             set_api_key,
             has_api_key,

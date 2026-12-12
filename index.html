@@ -152,16 +152,46 @@
           </div>
 
           <div class="group">
-            <div class="group-title">Głos</div>
-            <label class="field check"><input id="set-tts" type="checkbox" checked /><span>Jarvis mówi na głos</span></label>
+            <div class="group-title">Głos i dźwięk</div>
+            <div id="pack-status" class="muted"></div>
+            <div class="row">
+              <button class="btn" id="btn-pack">Pobierz pakiet głosu (ok. 280 MB)</button>
+            </div>
+            <div id="dl" class="dl" hidden>
+              <div id="dl-label" class="muted"></div>
+              <div class="dl-bar"><i id="dl-fill"></i></div>
+            </div>
+
             <label class="field">
-              <span>Głos</span>
-              <select id="set-voice" class="input"></select>
+              <span>Mikrofon</span>
+              <select id="set-mic" class="input"></select>
+            </label>
+            <div class="meter"><i id="meter-fill"></i></div>
+            <label class="field">
+              <span>Głośnik / słuchawki</span>
+              <select id="set-out" class="input"></select>
+            </label>
+            <label class="field">
+              <span>Głos Jarvisa</span>
+              <select id="set-voice" class="input">
+                <option value="darkman">Darkman (męski)</option>
+                <option value="mc_speech">MC Speech (męski)</option>
+                <option value="gosia">Gosia (żeński)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Głośność</span>
+              <input id="set-volume" type="range" min="0" max="150" step="5" value="100" />
             </label>
             <label class="field">
               <span>Tempo mowy</span>
-              <input id="set-rate" type="range" min="0.7" max="1.5" step="0.05" value="1" />
+              <input id="set-rate" type="range" min="0.7" max="1.4" step="0.05" value="1" />
             </label>
+            <label class="field check"><input id="set-tts" type="checkbox" checked /><span>Jarvis mówi na głos</span></label>
+            <div class="row">
+              <button class="btn ghost" id="btn-voicetest">Test głosu</button>
+              <button class="btn ghost" id="btn-refresh-dev">Odśwież urządzenia</button>
+            </div>
             <div class="muted" id="set-note"></div>
           </div>
         </div>

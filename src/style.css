@@ -233,3 +233,10 @@ input[type="range"] { accent-color: var(--accent); }
   transition: opacity 0.3s, transform 0.4s var(--ease);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* pakiet głosu i mierniki */
+.dl { display: flex; flex-direction: column; gap: 6px; }
+.dl[hidden] { display: none; }
+.dl-bar, .meter { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.dl-bar i, .meter i { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width 0.12s linear; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; }
