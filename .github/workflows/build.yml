@@ -26,18 +26,21 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Rust check (errors as annotations)
+      - name: Rust check (wynik w podsumowaniu)
         shell: pwsh
         working-directory: src-tauri
         run: |
           New-Item -ItemType Directory -Force -Path ../dist | Out-Null
           if (-not (Test-Path ../dist/index.html)) { Set-Content ../dist/index.html '<html></html>' }
-          $out = cargo check --message-format short 2>&1 | ForEach-Object { "$_" }
-          $out | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
-          $errs = $out | Where-Object { $_ -match 'error(\[E\d+\])?:' }
-          $i = 0
-          foreach ($e in $errs) { if ($i -lt 15) { Write-Host "::error::$e" }; $i++ }
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo check --color never --message-format short 2>&1 | Out-File -Encoding utf8 check.log
+          $code = $LASTEXITCODE
+          $lines = Get-Content check.log | Where-Object { $_ -notmatch '^\s*(Compiling|Downloaded|Downloading|Checking|Locking|Updating|Adding)' }
+          "### cargo check, kod wyjscia $code" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $lines | Select-Object -First 80 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $lines | Select-Object -First 80 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { exit 1 }
 
       - name: Install frontend dependencies
         run: npm ci
